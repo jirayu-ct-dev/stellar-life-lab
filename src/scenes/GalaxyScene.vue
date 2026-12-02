@@ -3,7 +3,7 @@
 // round the centre, bobbing through the disk, with Sgr A* at the Galactic Centre.
 import { computed, onUnmounted, ref, shallowRef } from 'vue'
 import { AdditiveBlending, BufferGeometry, CanvasTexture, Color, DoubleSide, Float32BufferAttribute, Matrix4, Vector3 } from 'three'
-import type { Group, Mesh } from 'three'
+import type { Group, Mesh, Points } from 'three'
 import { TresCanvas } from '@tresjs/core'
 import type { TresContextWithClock } from '@tresjs/core'
 import { OrbitControls } from '@tresjs/cientos'
@@ -259,7 +259,9 @@ onUnmounted(() => {
 
 // ---- Every frame ----
 const worldRef = shallowRef<Group>()
+const bgRef = shallowRef<Points>()
 const sunRef = shallowRef<Group>()
+let bgAngle = 0
 const viewportRef = shallowRef<HTMLElement>()
 const labelRefs: (HTMLElement | null)[] = []
 const planetLabelRefs: (HTMLElement | null)[] = []
@@ -283,12 +285,19 @@ const place = (t: number, out: Vector3) => {
 const snapshot = ref({ t: 0, zPc: 20.8, vz: 7.25, orbits: 0 })
 let sinceSnapshot = 1
 
-const onLoop = ({ delta, elapsed, camera }: TresContextWithClock) => {
+const onLoop = ({ delta, camera }: TresContextWithClock) => {
   if (playing.value) {
     tMyr += Math.min(delta, 0.25) * speed.value * MYR_PER_SECOND
     // the planets keep the solar-system page's clock (Earth round in 4 s at 1×), not the Galaxy's
     advance(sys, delta, speed.value)
     moonClock += Math.min(delta, 0.25) * Math.min(speed.value, 1)
+    if (!reducedMotion) {
+      bgAngle += Math.min(delta, 0.1) * (0.018 + 0.006 * Math.min(speed.value, 5))
+      if (bgRef.value) {
+        bgRef.value.rotation.y = bgAngle
+        bgRef.value.rotation.x = Math.sin(bgAngle * 0.5) * 0.08
+      }
+    }
   }
   diskUniforms.uTime.value = tMyr
   place(tMyr, sunPos)
@@ -366,7 +375,9 @@ const onLoop = ({ delta, elapsed, camera }: TresContextWithClock) => {
   // Keep Sgr A* visible at the Galactic Centre in both the whole-galaxy and follow-Sun views.
   hole.uHolePos.value.copy(sunPos).multiplyScalar(-follow)
   updateHole(hole, RS_DRAW, cam.position)
-  if (!reducedMotion) hole.uTime.value = elapsed
+  if (playing.value && !reducedMotion) {
+    hole.uTime.value += Math.min(delta, 0.1) * (2.4 + 0.8 * Math.min(speed.value, 5))
+  }
 
   const vp = viewportRef.value
   if (vp) {
@@ -428,18 +439,17 @@ const lyFromKpc = (kpc: number) => kpc * 1000 * LY_PER_PC
         <OrbitControls :enable-pan="false" :min-distance="0.02" :max-distance="120" enable-damping />
         <TresAmbientLight :intensity="0.45" />
         <TresGroup ref="worldRef">
-          <!-- Distant background stars and spiral galaxies inside worldRef with real size attenuation for 3D parallax -->
-          <TresPoints :geometry="bgGeometry" :frustum-culled="false">
+          <!-- Distant background stars and spiral galaxies inside worldRef with depth so Sgr A* bends their light -->
+          <TresPoints ref="bgRef" :geometry="bgGeometry" :frustum-culled="false">
             <TresPointsMaterial
               :size="0.55"
               :size-attenuation="true"
               :map="starTexture"
-              :alpha-test="0.05"
+              :alpha-test="0.3"
               vertex-colors
               transparent
               :opacity="0.82"
               :blending="AdditiveBlending"
-              :depth-write="false"
             />
           </TresPoints>
           <TresPoints :geometry="diskGeometry" :frustum-culled="false">
@@ -448,7 +458,6 @@ const lyFromKpc = (kpc: number) => kpc * 1000 * LY_PER_PC
               :fragment-shader="diskFragment"
               :uniforms="diskUniforms"
               :blending="AdditiveBlending"
-              :depth-write="false"
               transparent
             />
           </TresPoints>

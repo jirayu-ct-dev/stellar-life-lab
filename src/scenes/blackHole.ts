@@ -140,22 +140,23 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, const in float depth,
   if (!inFront && t0 > 0.0) {
     if (captured || diskSwallowed) {
       outputColor = vec4(0.0, 0.0, 0.0, 1.0);
-    } else if (uSky > 0.0) {
-      // A source at finite distance is bent by only the share f = (D_s − D_l)/D_s of the full angle,
-      // and D_s is not known until the source is found. So walk f from 0 to 1 in steps under a pixel
-      // and take the first thing found whose own distance gives back that f: its bent image lands
-      // here. (Stepping finely matters: thin orbit lines and small planets are easy to step over.)
+    } else {
+      // In the galaxy view (uSky = 0) taper lensing smoothly outside the central region so background
+      // stars/galaxies bend dramatically near Sgr A* without displacing the far-off Sun halo.
+      float rLens = (uDiskOut * 1.45) * (0.5 * uRs);
+      float aEff = uSky > 0.0 ? alpha : alpha * smoothstep(rLens, rLens * 0.4, b);
+      vec3 bentEff = normalize(d * cos(aEff) - n * sin(aEff));
       vec2 uvFull;
-      bool onScreen = toUv(bent, uvFull);
+      bool onScreen = toUv(bentEff, uvFull);
       float shiftFull = onScreen ? length((uvFull - uv) * resolution) : 1e4;
-      if (shiftFull >= 1.0) {
+      if (aEff > 0.0 && shiftFull >= 1.0) {
         float N = clamp(shiftFull, 2.0, 40.0);
         bool hit = false;
         vec2 uvS;
         for (int k = 0; k <= 40; k++) {
           float f = float(k) / N;
           if (f > 1.0) break;
-          if (!toUv(normalize(d * cos(alpha * f) - n * sin(alpha * f)), uvS)) break;
+          if (!toUv(normalize(d * cos(aEff * f) - n * sin(aEff * f)), uvS)) break;
           float dep = readDepth(uvS);
           if (dep >= 0.99999) continue;
           float zs = -getViewZ(dep);
@@ -165,14 +166,9 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, const in float depth,
         }
         if (hit) outputColor = texture2D(inputBuffer, uvS);
         // This pixel showed something behind the hole whose light is really bent elsewhere: show the
-        // (bent) starry sky that lies behind it instead, computed as the sky sphere does.
-        else if (!sky) outputColor = vec4(bentSky(bent, outputColor.rgb), 1.0);
+        // (bent) starry sky / dark backdrop instead.
+        else if (!sky) outputColor = vec4(bentSky(bentEff, outputColor.rgb), 1.0);
       }
-    } else {
-      // Galaxy scene (uSky = 0): Sgr A* is enlarged for display, so we do not displace the distant
-      // Sun/orbit markers; only softly clear background light in the strong-lensing crescent next to the shadow.
-      float clearMask = smoothstep(0.12, 0.45, alpha);
-      outputColor = vec4(mix(outputColor.rgb, bentSky(bent, outputColor.rgb), clearMask), 1.0);
     }
   }
   if (diskCover > 0.0) {

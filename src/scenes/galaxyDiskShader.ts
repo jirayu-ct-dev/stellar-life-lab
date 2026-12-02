@@ -39,10 +39,9 @@ varying float vAlpha;
 void main() {
   vec2 c = gl_PointCoord - 0.5;
   float r2 = dot(c, c);
-  if (r2 > 0.25) discard;
-  float glow = exp(-r2 * 13.0);
-  float a = glow * vAlpha;
-  if (a < 0.04) discard;
-  gl_FragColor = vec4(vColor, a);
+  // Crisp bright core with no faint dark fringe so writing depth never creates black halos in front of Sgr A*.
+  if (r2 > 0.16) discard;
+  float glow = smoothstep(0.16, 0.0, r2);
+  gl_FragColor = vec4(vColor * (0.45 + 0.75 * glow), vAlpha * glow);
 }
 `
