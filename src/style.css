@@ -15,9 +15,12 @@
 body { margin: 0; }
 html, body, #app { height: 100%; }
 
+.top-bar {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
+  padding: 0.4rem 0.6rem 0; border-bottom: 1px solid var(--line); background: var(--bg);
+}
 .lesson-tabs {
-  flex: none; display: flex; gap: 0.25rem; padding: 0.4rem 0.6rem 0; overflow-x: auto; white-space: nowrap;
-  border-bottom: 1px solid var(--line); background: var(--bg);
+  display: flex; gap: 0.25rem; overflow-x: auto; white-space: nowrap; min-width: 0;
 }
 .lesson-tabs button {
   font: inherit; font-size: 0.92rem; color: var(--muted); background: none; border: 0; border-bottom: 2px solid transparent;
@@ -25,6 +28,14 @@ html, body, #app { height: 100%; }
 }
 .lesson-tabs button[aria-selected='true'] { color: var(--ink); border-bottom-color: var(--amber); }
 .lesson-tabs button:focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }
+.panel-toggle {
+  flex: none; font: inherit; font-size: 0.82rem; color: var(--ink); background: rgb(255 255 255 / 0.06);
+  border: 1px solid var(--line); border-radius: 8px; padding: 0.35rem 0.7rem; margin-bottom: 0.35rem;
+  min-height: 34px; cursor: pointer; white-space: nowrap;
+}
+.panel-toggle:hover { background: rgb(255 255 255 / 0.12); }
+.panel-toggle:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+.panel-hidden .panel { display: none; }
 main { display: flex; flex-direction: column; height: 100dvh; }
 .lesson { flex: 1; min-height: 0; }
 

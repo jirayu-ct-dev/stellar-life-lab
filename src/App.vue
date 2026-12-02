@@ -11,6 +11,7 @@ const LESSONS = [
 ] as const
 type LessonId = (typeof LESSONS)[number]['id']
 const current = ref<LessonId>('solar')
+const panelOpen = ref(true)
 
 // Arrow keys move between tabs (WAI-ARIA tabs pattern).
 const onKey = (e: KeyboardEvent, i: number) => {
@@ -23,21 +24,31 @@ const onKey = (e: KeyboardEvent, i: number) => {
 </script>
 
 <template>
-  <main>
-    <nav class="lesson-tabs" role="tablist" aria-label="บทเรียน">
+  <main :class="{ 'panel-hidden': !panelOpen }">
+    <div class="top-bar">
+      <nav class="lesson-tabs" role="tablist" aria-label="บทเรียน">
+        <button
+          v-for="(l, i) in LESSONS"
+          :id="`tab-${l.id}`"
+          :key="l.id"
+          type="button"
+          role="tab"
+          :aria-selected="current === l.id"
+          :aria-controls="`panel-${l.id}`"
+          :tabindex="current === l.id ? 0 : -1"
+          @click="current = l.id"
+          @keydown="onKey($event, i)"
+        >{{ l.label }}</button>
+      </nav>
       <button
-        v-for="(l, i) in LESSONS"
-        :id="`tab-${l.id}`"
-        :key="l.id"
         type="button"
-        role="tab"
-        :aria-selected="current === l.id"
-        :aria-controls="`panel-${l.id}`"
-        :tabindex="current === l.id ? 0 : -1"
-        @click="current = l.id"
-        @keydown="onKey($event, i)"
-      >{{ l.label }}</button>
-    </nav>
+        class="panel-toggle"
+        :aria-expanded="panelOpen"
+        @click="panelOpen = !panelOpen"
+      >
+        {{ panelOpen ? 'ซ่อนแถบควบคุม' : 'แสดงแถบควบคุม' }}
+      </button>
+    </div>
     <!-- One lesson mounted at a time, so the hidden one's WebGL context and render loop are freed. -->
     <div
       v-for="l in LESSONS"
