@@ -293,3 +293,14 @@ test('today’s Sun tears nothing apart', () => {
   const s = runYears(createSystem(), 2)
   assert.ok(s.disrupted.every((d) => !d) && s.moonsDisrupted.every((d) => !d))
 })
+
+test('keplerShift follows the same orbit as the step-by-step motion', async () => {
+  const { keplerShift } = await import('../src/models/solarSystem.js')
+  const s = createSystem()
+  const start = s.planets.map((b) => ({ ...b }))
+  runYears(s, 0.5)
+  s.planets.forEach((b, i) => {
+    const back = keplerShift(b, s.M, -s.t)
+    assert.ok(Math.hypot(back[0] - start[i].x, back[1] - start[i].y, back[2] - start[i].z) < 1e-3 * (1 + Math.hypot(start[i].x, start[i].y)), PLANETS[i].id)
+  })
+})

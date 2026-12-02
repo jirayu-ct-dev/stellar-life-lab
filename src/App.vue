@@ -2,13 +2,15 @@
 import { ref } from 'vue'
 import StarScene from './scenes/StarScene.vue'
 import SolarScene from './scenes/SolarScene.vue'
+import GalaxyScene from './scenes/GalaxyScene.vue'
 
 const LESSONS = [
-  { id: 'life', label: 'ชีวิตของดาว', component: StarScene },
   { id: 'solar', label: 'ระบบสุริยะ', component: SolarScene },
+  { id: 'galaxy', label: 'ทางช้างเผือก', component: GalaxyScene },
+  { id: 'life', label: 'ชีวิตของดาว', component: StarScene },
 ] as const
 type LessonId = (typeof LESSONS)[number]['id']
-const current = ref<LessonId>('life')
+const current = ref<LessonId>('solar')
 
 // Arrow keys move between tabs (WAI-ARIA tabs pattern).
 const onKey = (e: KeyboardEvent, i: number) => {

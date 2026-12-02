@@ -476,7 +476,7 @@ vec4 diskShade(vec3 p, vec3 lightDir) {
   float Tg = clamp(T * g, 0.0, 1.8); // observed temperature, relative
   vec3 col = vec3(1.0, 0.28 + 0.6 * Tg, 0.06 + 0.7 * Tg * Tg);
   float I = pow(T, 2.5) * pow(g, 3.0) * (0.45 + 1.1 * clumps); // compressed from T⁴ g⁴
-  float edge = smoothstep(uDiskOut, uDiskOut * 0.5, r) * smoothstep(uDiskIn, uDiskIn * 1.08, r);
+  float edge = pow(smoothstep(uDiskOut, uDiskOut * 0.28, r), 1.8) * smoothstep(uDiskIn, uDiskIn * 1.08, r);
   return vec4(col * I * 2.2, edge * uDisk);
 }
 `

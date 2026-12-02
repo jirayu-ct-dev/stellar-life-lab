@@ -14,6 +14,7 @@ import {
 } from '../models/solarSystem.js'
 import { starVertex, starFragment, haloFragment, skyVertex, skyFragment } from './starShader'
 import StarBody from './StarBody.vue'
+import { DIST_SCALE, toScene, planetSize, moonDistance, moonDisplayPeriod } from './solarDraw'
 import BlackHoleLensPmndrs from './BlackHoleLensPmndrs.vue'
 import { createHoleUniforms, updateHole, DISK_OUT_M } from './blackHole'
 import { horizonRadius, PICTURE_SPIN } from '../models/kerr.js'
@@ -22,8 +23,6 @@ const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matc
 const hasWebGL = !!document.createElement('canvas').getContext('webgl2')
 
 // ---- Picture scales (all exaggerated, labelled in the panel) ----
-const DIST_SCALE = 3 // scene units at 1 AU; distances drawn as √r so Mercury and Neptune both fit
-const PLANET_SCALE = 0.06 // Earth's drawn radius; planet radii drawn as √R
 const SUN_SCALE = 0.35
 // Event horizon of the pictured spinning hole (a = 0.7) as a share of r_s: r₊ = M(1 + √(1 − a²)).
 const HORIZON_PER_RS = horizonRadius(PICTURE_SPIN) / 2
@@ -38,17 +37,6 @@ const holeScaleNote = (M: number) => {
   return `ขอบฟ้าจริงกว้างราว ${nf(HORIZON_PER_RS * 2 * mKm, 3)} กม. จานแก๊สราว ${nf(DISK_OUT_M * mKm, 2)} กม. ภาพวาดใหญ่กว่าจริงราว ${nf(diskDrawnAU / diskRealAU, 1)} เท่า วงโคจรจึงไม่ได้ผ่านจานจริง`
 }
 const SYSTEM_DISTANCE = Math.hypot(24, 30) // the starting camera distance
-const toScene = (x: number, y: number, z: number, out: Vector3) => {
-  // ecliptic (x, y, z) → scene (x, z, −y): ecliptic north is up
-  const r = Math.hypot(x, y, z) || 1e-9
-  const k = (DIST_SCALE * Math.sqrt(r)) / r
-  return out.set(x * k, z * k, -y * k)
-}
-const planetSize = (km: number) => PLANET_SCALE * Math.sqrt(km / 6371)
-// Moon distances drawn from the planet's drawn size, √ of the real ratio; periods slowed down.
-const moonDistance = (m: (typeof MOONS)[number], p: (typeof PLANETS)[number]) =>
-  planetSize(p.radiusKm) * (1.6 + 0.45 * Math.sqrt(m.aKm / p.radiusKm))
-const moonDisplayPeriod = (days: number) => Math.sign(days) * 4 * (Math.abs(days) / 27.32) ** 0.3 // seconds
 
 let sys = createSystem()
 // 'orbit': today's solar system, just orbiting;
@@ -392,6 +380,10 @@ const hz = computed(() => {
 })
 
 const nf = (n: number, digits = 3) => n.toLocaleString('th-TH', { maximumSignificantDigits: digits })
+const formatC = (k: number) => {
+  const c = k - 273.15
+  return `${Math.abs(c) >= 10000 ? nf(c, 3) : Math.round(c).toLocaleString('th-TH')} °C`
+}
 const label = computed(() => `ระบบสุริยะ มวลดาวฤกษ์ตรงกลาง ${nf(snapshot.value.M)} เท่าของดวงอาทิตย์ตอนนี้`)
 const anyEscaped = computed(() => snapshot.value.rows.some((r) => r.status === 'escaped'))
 
@@ -485,7 +477,7 @@ const ageText = computed(() => {
         </TresMesh>
 
         <!-- Habitable zone: where liquid water could exist on a planet's surface. -->
-        <TresMesh :rotation="[-Math.PI / 2, 0, 0]">
+        <TresMesh v-if="mode !== 'orbit'" :rotation="[-Math.PI / 2, 0, 0]">
           <TresRingGeometry :args="[hz.inner, hz.outer, 128]" />
           <TresMeshBasicMaterial color="#3ddc84" :opacity="0.1" transparent :side="DoubleSide" :depth-write="false" />
         </TresMesh>
@@ -539,7 +531,7 @@ const ageText = computed(() => {
         {{ snapshot.isHole ? `ขอบฟ้า ${nf(snapshot.R * 695700)} กม.` : snapshot.R < 0.05 ? `${nf(snapshot.R * 695700)} กม.` : `${nf(snapshot.R)} R☉` }} ·
         <template v-if="snapshot.L > 0">
           {{ nf(snapshot.L) }} L☉ ·
-          <span class="swatch" :style="{ background: blackbodyHex(snapshot.T) }" aria-hidden="true" />{{ nf(snapshot.T, 2) }} K
+          <span class="swatch" :style="{ background: blackbodyHex(snapshot.T) }" aria-hidden="true" />{{ formatC(snapshot.T) }}
         </template>
         <template v-else>ไม่ปล่อยแสง</template>
         </template>
@@ -560,7 +552,7 @@ const ageText = computed(() => {
             <template v-else>
               <td>{{ nf(r.dist) }}</td>
               <td>{{ r.status === 'bound' ? nf(r.period) : `หลุด ${nf(r.speed, 2)} กม./วิ` }}</td>
-              <td>{{ snapshot.L > 0 ? `${nf(r.temp, 2)} K` : '–' }}</td>
+              <td>{{ snapshot.L > 0 ? formatC(r.temp) : '–' }}</td>
             </template>
           </tr>
         </tbody>
@@ -659,7 +651,7 @@ const ageText = computed(() => {
       </div>
 
       <div class="block">
-      <p class="note">
+      <p v-if="mode !== 'orbit'" class="note">
         <template v-if="snapshot.L > 0">
           <span class="hz-key" aria-hidden="true" /> วงสีเขียว = เขตเอื้อต่อชีวิต {{ nf(hz.au.inner) }}–{{ nf(hz.au.outer) }} AU: ระยะที่ดาวเคราะห์แบบโลกอุ่นพอให้น้ำเป็นของเหลวได้
         </template>

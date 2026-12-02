@@ -291,6 +291,27 @@ export const orbitOf = (b, M) => {
 }
 
 /**
+ * Where a body on a bound orbit is dt years from now (dt < 0: in the past), following its present
+ * Kepler ellipse. Used to draw where the planets have been. @param {Body} b @param {number} M
+ * @param {number} dt years @returns {[number, number, number]}
+ */
+export const keplerShift = (b, M, dt) => {
+  const o = orbitOf(b, M)
+  const [px, py, pz] = o.P
+  const [nx, ny, nz] = o.N
+  const [qx, qy, qz] = [ny * pz - nz * py, nz * px - nx * pz, nx * py - ny * px] // Q = N × P
+  const { a, e } = o
+  const bb = a * Math.sqrt(1 - e * e)
+  // eccentric anomaly now, from the position in the orbit's own plane
+  const E0 = Math.atan2((b.x * qx + b.y * qy + b.z * qz) / bb, (b.x * px + b.y * py + b.z * pz) / a + e)
+  const M1 = E0 - e * Math.sin(E0) + Math.sqrt((GM_SUN * M) / a ** 3) * dt
+  let E = M1
+  for (let k = 0; k < 8; k++) E -= (E - e * Math.sin(E) - M1) / (1 - e * Math.cos(E))
+  const [x, y] = [a * (Math.cos(E) - e), bb * Math.sin(E)]
+  return [x * px + y * qx, x * py + y * qy, x * pz + y * qz]
+}
+
+/**
  * Habitable zone (where a planet's surface could keep liquid water): the Sun's edges scale with √L.
  * Kopparapu et al. (2013): runaway greenhouse ~0.99 AU, maximum greenhouse ~1.70 AU.
  * @param {number} L star luminosity, L☉
