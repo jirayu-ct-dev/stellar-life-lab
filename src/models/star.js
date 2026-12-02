@@ -62,23 +62,23 @@ const lobe = (x, mu, s1, s2) => {
 }
 
 /**
- * Colour of a blackbody, as linear sRGB scaled so the brightest channel is 1.
- * Integrates Planck's law against the CIE observer, then XYZ → sRGB (D65).
- * @param {number} tempK
+ * CIE 1931 x̄ȳz̄ at a wavelength.
+ * @param {number} nm
  * @returns {[number, number, number]}
  */
-export const blackbodyLinearRgb = (tempK) => {
-  let X = 0
-  let Y = 0
-  let Z = 0
-  for (let nm = 380; nm <= 780; nm += 5) {
-    const m = nm * 1e-9
-    const planck = 1 / (m ** 5 * (Math.exp(1.4388e-2 / (m * tempK)) - 1))
-    X += planck * (1.056 * lobe(nm, 599.8, 37.9, 31) + 0.362 * lobe(nm, 442, 16, 26.7) - 0.065 * lobe(nm, 501.1, 20.4, 26.2))
-    Y += planck * (0.821 * lobe(nm, 568.8, 46.9, 40.5) + 0.286 * lobe(nm, 530.9, 16.3, 31.1))
-    Z += planck * (1.217 * lobe(nm, 437, 11.8, 36) + 0.681 * lobe(nm, 459, 26, 13.8))
-  }
-  // shortcut: out-of-gamut channels clip to 0, fine for stellar temperatures
+const cmf = (nm) => [
+  1.056 * lobe(nm, 599.8, 37.9, 31) + 0.362 * lobe(nm, 442, 16, 26.7) - 0.065 * lobe(nm, 501.1, 20.4, 26.2),
+  0.821 * lobe(nm, 568.8, 46.9, 40.5) + 0.286 * lobe(nm, 530.9, 16.3, 31.1),
+  1.217 * lobe(nm, 437, 11.8, 36) + 0.681 * lobe(nm, 459, 26, 13.8),
+]
+
+/**
+ * XYZ → linear sRGB (D65), scaled so the brightest channel is 1.
+ * @param {number} X @param {number} Y @param {number} Z
+ * @returns {[number, number, number]}
+ */
+const xyzToRgb = (X, Y, Z) => {
+  // shortcut: out-of-gamut channels clip to 0; spectral lines are outside sRGB, so their hue is approximate
   const rgb = [
     3.2406 * X - 1.5372 * Y - 0.4986 * Z,
     -0.9689 * X + 1.8758 * Y + 0.0415 * Z,
@@ -87,6 +87,39 @@ export const blackbodyLinearRgb = (tempK) => {
   const max = Math.max(...rgb)
   return /** @type {[number, number, number]} */ (rgb.map((c) => c / max))
 }
+
+/**
+ * Colour of a blackbody, as linear sRGB scaled so the brightest channel is 1.
+ * Integrates Planck's law against the CIE observer.
+ * @param {number} tempK
+ */
+export const blackbodyLinearRgb = (tempK) => {
+  let X = 0
+  let Y = 0
+  let Z = 0
+  for (let nm = 380; nm <= 780; nm += 5) {
+    const m = nm * 1e-9
+    const planck = 1 / (m ** 5 * Math.expm1(1.4388e-2 / (m * tempK)))
+    const [x, y, z] = cmf(nm)
+    X += planck * x
+    Y += planck * y
+    Z += planck * z
+  }
+  return xyzToRgb(X, Y, Z)
+}
+
+/**
+ * Colour of a single emission line (e.g. Hα 656.3 nm, [O III] 500.7 nm).
+ * @param {number} nm
+ */
+export const emissionLinearRgb = (nm) => xyzToRgb(...cmf(nm))
+
+/**
+ * Picture size for a physical radius. Radii span ~10⁻⁵ R☉ (neutron star) to ~10³ R☉
+ * (supergiant), so the picture uses R^0.22: equal ratios in R give equal ratios on screen.
+ * @param {number} radiusSun R☉
+ */
+export const displaySize = (radiusSun) => radiusSun ** 0.22
 
 /**
  * Same colour as a CSS hex string (gamma-encoded sRGB).
@@ -101,7 +134,7 @@ export const blackbodyHex = (tempK) =>
 
 /**
  * Everything the scene needs for one star. Display values are exaggerated for the
- * picture and must be labelled: size on a log scale, glow from log L.
+ * picture and must be labelled: size via displaySize(), glow from log L.
  * @param {number} massInput M☉
  */
 export const describeStar = (massInput) => {
@@ -118,7 +151,7 @@ export const describeStar = (massInput) => {
     fate: fate(mass),
     color: blackbodyLinearRgb(T),
     colorHex: blackbodyHex(T),
-    displayRadius: 1 + 0.8 * Math.log10(R),
+    displayRadius: displaySize(R),
     displayGlow: 1.2 + 0.22 * Math.log10(L),
   }
 }
