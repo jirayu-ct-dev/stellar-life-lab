@@ -1,18 +1,19 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
-import { AdditiveBlending, BackSide, BufferGeometry, Color, DoubleSide, Float32BufferAttribute, Vector3 } from 'three'
-import type { Group, Mesh } from 'three'
+import { computed, ref, shallowRef, watch } from 'vue'
+import { BackSide } from 'three'
 import { TresCanvas } from '@tresjs/core'
 import type { TresContextWithClock } from '@tresjs/core'
 import { OrbitControls } from '@tresjs/cientos'
 import { EffectComposerPmndrs, BloomPmndrs } from '@tresjs/post-processing'
-import { describeStar, displaySize, blackbodyHex, MIN_MASS, MAX_MASS } from '../models/star.js'
+import StarBody from './StarBody.vue'
+import { createHoleUniforms, updateHole } from './blackHole'
+import { describeStar, blackbodyHex, MIN_MASS, MAX_MASS } from '../models/star.js'
 import {
   createLife, advance, skipPhase, lifeView, endingKind, remnantKind, nebulaVariant, DURATION, STEP, SPEEDS, PHASES,
-  NEBULA_COLORS, NEBULA_INFRARED_COLORS, NEUTRON_STAR_RADIUS, WHITE_DWARF_RADIUS, GIANT_TEMP, WD_TEMP, PULSAR_DISPLAY_REV_PER_S, PULSAR_DISPLAY_TILT_DEG, CRAB_REV_PER_S, SCHWARZSCHILD_KM_PER_MSUN, BH_VISUAL_MASS,
+  NEUTRON_STAR_RADIUS, WHITE_DWARF_RADIUS, GIANT_TEMP, WD_TEMP, PULSAR_DISPLAY_REV_PER_S, PULSAR_DISPLAY_TILT_DEG, CRAB_REV_PER_S, SCHWARZSCHILD_KM_PER_MSUN, BH_VISUAL_MASS,
 } from '../models/life.js'
 import {
-  starVertex, starFragment, haloFragment, shellVertex, shellFragment, cloudFragment, beamVertex, beamFragment, fieldVertex, fieldFragment, skyVertex, skyFragment,
+  skyVertex, skyFragment,
 } from './starShader'
 
 const SLIDER_STEPS = 1000
@@ -74,182 +75,12 @@ const reset = () => {
   restart()
 }
 
-const bodyUniforms = {
-  uTime: { value: 0 },
-  uColor: { value: new Color() },
-  uGlow: { value: 1 },
-  uCellScale: { value: 4 },
-}
-const shellUniforms = {
-  uTime: { value: 0 },
-  uOpacity: { value: 0 },
-  uHeat: { value: 0 },
-  uShape: { value: 0 },
-  uRough: { value: 0.06 },
-  uSeed: { value: 0 },
-  uStretch: { value: 1 },
-  uBarrel: { value: 0 },
-  uLobeA: { value: new Vector3(1, 0, 0) },
-  uLobeB: { value: new Vector3(0, 0, 1) },
-  uLobeAmp: { value: 0 },
-  uBend: { value: 0 },
-  uWisp: { value: 0 },
-  uInner: { value: new Color().setRGB(...NEBULA_COLORS.inner) },
-  uOuter: { value: new Color().setRGB(...NEBULA_COLORS.outer) },
-}
-// Planetary nebula only: a smaller, rounder inner bubble of hot gas (He II / [O III]),
-// drawn as soft cloud so it fills the centre without an outline.
-const innerShellUniforms = {
-  uTime: shellUniforms.uTime,
-  uOpacity: { value: 0 },
-  uHeat: { value: 0 },
-  uShape: { value: 0.35 },
-  uRough: { value: 0.06 },
-  uSeed: { value: 5 },
-  uStretch: { value: 1 },
-  uBarrel: { value: 0 },
-  uWisp: { value: 0 },
-  uLayer: { value: 0.5 },
-  uColor: { value: new Color() },
-  uInner: { value: new Color().setRGB(...NEBULA_COLORS.core) },
-  uOuter: { value: new Color().setRGB(...NEBULA_COLORS.inner) },
-}
-const INNER_SHELL_SCALE = 0.55
-// Stacked cloud layers around the main shell: densest at the shell, thinning outward,
-// so the nebula fades into space with outward streaks instead of ending at a hard frame.
-const CLOUD_RADII = [0.75, 0.88, 1, 1.12, 1.26, 1.42, 1.6, 1.8]
-const cloudDensity = (r: number) => (r <= 1 ? Math.exp(-(((r - 1) / 0.22) ** 2)) : Math.exp(-(r - 1) / 0.35))
-const CLOUD_LAYERS = CLOUD_RADII.map((r) => ({
-  r,
-  weight: cloudDensity(r),
-  uniforms: {
-    uTime: shellUniforms.uTime,
-    uOpacity: { value: 0 },
-    uLayer: { value: r },
-    uSeed: shellUniforms.uSeed,
-    uRough: shellUniforms.uRough,
-    uShape: shellUniforms.uShape,
-    uStretch: shellUniforms.uStretch,
-    uBarrel: shellUniforms.uBarrel,
-    uLobeA: shellUniforms.uLobeA,
-    uLobeB: shellUniforms.uLobeB,
-    uLobeAmp: shellUniforms.uLobeAmp,
-    uBend: shellUniforms.uBend,
-    uColor: { value: new Color() },
-  },
-  base: new Color(), // planetary-nebula colour for this layer (set by the palette watch)
-  supernova: new Color(), // supernova-remnant colour for this layer
-}))
-const cloudGroupRef = shallowRef<Group>()
-const WHITE = new Color(1, 1, 1)
-// Concentric outer arcs (like the rings around the Cat's Eye nebula): episodic mass loss.
-const ARC_LAYERS = [1.3, 1.55, 1.85].map((r, i) => ({
-  r,
-  uniforms: {
-    ...shellUniforms,
-    uOpacity: { value: 0 },
-    uHeat: { value: 0 },
-    uWisp: { value: 0.6 },
-    uSeed: { value: 50 + i * 13 },
-  },
-}))
-const arcGroupRef = shallowRef<Group>()
-
-// Visible light (emission lines) or an infrared camera's false colours.
+const skyUniforms = createHoleUniforms()
+// Nebula colours (visible or infrared) and shape choice; the drawing lives in StarBody.
 const infrared = ref(false)
 const nebulaVariantIndex = ref(0)
 const nebula = computed(() => nebulaVariant(star.value.mass, nebulaVariantIndex.value))
-watch(
-  () => [infrared.value, nebula.value.excite] as const,
-  ([ir, excite]) => {
-    // Hotter cores (higher excitation) light up more He II / [O III]; cooler ones mostly Hα.
-    const mix = (a: readonly number[], b: readonly number[], k: number): [number, number, number] => [
-      a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k,
-    ]
-    const v = NEBULA_COLORS
-    const c = ir
-      ? NEBULA_INFRARED_COLORS
-      : { core: mix(v.inner, v.core, excite), inner: mix(v.outer, v.inner, 0.3 + 0.7 * excite), outer: v.outer }
-    innerShellUniforms.uInner.value.setRGB(...c.core)
-    innerShellUniforms.uOuter.value.setRGB(...c.inner)
-    innerShellUniforms.uColor.value.setRGB(...c.core).lerp(new Color().setRGB(...c.inner), 0.4)
-    shellUniforms.uInner.value.setRGB(...c.inner)
-    shellUniforms.uOuter.value.setRGB(...c.outer)
-    const inner = new Color().setRGB(...c.inner)
-    const outer = new Color().setRGB(...c.outer)
-    for (const l of CLOUD_LAYERS) {
-      const t = (l.r - CLOUD_RADII[0]) / (CLOUD_RADII[CLOUD_RADII.length - 1] - CLOUD_RADII[0])
-      const k = t < 0.1 ? 0 : t > 0.4 ? 1 : (t - 0.1) / 0.3
-      const dim = 1 - 0.4 * Math.max(0, (t - 0.6) / 0.4)
-      l.base.copy(inner).lerp(outer, k).multiplyScalar(dim)
-      // Supernova remnants (e.g. Cassiopeia A) show [O III] and Hα filaments, mostly red.
-      l.supernova.setRGB(...NEBULA_COLORS.inner).lerp(new Color().setRGB(...NEBULA_COLORS.outer), 0.4 + 0.6 * k).multiplyScalar(dim)
-    }
-  },
-  { immediate: true },
-)
-watch(
-  nebula,
-  (n) => {
-    shellUniforms.uSeed.value = n.seed
-    innerShellUniforms.uSeed.value = n.seed + 5
-    innerShellUniforms.uShape.value = 0.35 * n.pinch
-    innerShellUniforms.uStretch.value = 1 + (n.stretch - 1) * 0.6
-    shellUniforms.uLobeA.value.set(...n.lobeA)
-    shellUniforms.uLobeB.value.set(...n.lobeB)
-  },
-  { immediate: true },
-)
-// Orientation comes with the nebula (a ring nebula is a barrel seen down its axis).
-const nebulaRotation = computed((): [number, number, number] => [nebula.value.tilt[0], 0, nebula.value.tilt[1]])
-// Pulsar beams and field lines are drawn for visibility (real beams are radio/X-ray), so
-// their electric blue is an artistic choice, labelled in the UI.
-const beamUniforms = { uColor: { value: new Color(0.2, 0.5, 1.0) }, uOpacity: { value: 0 }, uTime: bodyUniforms.uTime }
-const coreUniforms = { uColor: { value: new Color(0.75, 0.88, 1.0) }, uOpacity: beamUniforms.uOpacity, uTime: bodyUniforms.uTime }
-const fieldUniforms = { uColor: { value: new Color(0.35, 0.6, 1.0) }, uOpacity: beamUniforms.uOpacity, uTime: bodyUniforms.uTime }
-const BEAM_LAYERS = [
-  { key: 'glow', radius: 0.16, uniforms: beamUniforms },
-  { key: 'core', radius: 0.04, uniforms: coreUniforms },
-]
-const BEAM_DIRS = [1, -1]
-
-// Dipole field lines r = L·sin²θ around the magnetic axis (y), from the star surface out and back.
-const buildFieldLines = () => {
-  const star = displaySize(NEUTRON_STAR_RADIUS)
-  const positions: number[] = []
-  const ts: number[] = []
-  const SEG = 80
-  for (const L of [0.22, 0.32, 0.45]) {
-    const theta0 = Math.asin(Math.sqrt(star / L)) // where the line leaves the surface
-    for (let k = 0; k < 8; k++) {
-      const phi = (k / 8) * Math.PI * 2 + L * 3
-      const point = (i: number) => {
-        const th = theta0 + (Math.PI - 2 * theta0) * (i / SEG)
-        const r = L * Math.sin(th) ** 2
-        return [r * Math.sin(th) * Math.cos(phi), r * Math.cos(th), r * Math.sin(th) * Math.sin(phi)]
-      }
-      for (let i = 0; i < SEG; i++) {
-        positions.push(...point(i), ...point(i + 1))
-        ts.push(i / SEG, (i + 1) / SEG)
-      }
-    }
-  }
-  const g = new BufferGeometry()
-  g.setAttribute('position', new Float32BufferAttribute(positions, 3))
-  g.setAttribute('aT', new Float32BufferAttribute(ts, 1))
-  return g
-}
-const fieldGeometry = buildFieldLines()
-onUnmounted(() => fieldGeometry.dispose())
-const skyUniforms = { uRs: { value: 0 } }
-
-const BEAM_LENGTH = 2.6
-const spinRef = shallowRef<Group>()
-const bodyRef = shallowRef<Mesh>()
-const haloRef = shallowRef<Mesh>()
-const shellRef = shallowRef<Mesh>()
-const innerShellRef = shallowRef<Mesh>()
-const beamsRef = shallowRef<Group>()
+const starBodyRef = shallowRef<InstanceType<typeof StarBody>>()
 
 const cameraDistance = (frame: number) => 6 * frame ** 0.6
 let lastCameraTarget = cameraDistance(star.value.displayRadius)
@@ -263,59 +94,8 @@ const onLoop = ({ elapsed, delta, camera }: TresContextWithClock) => {
   if (life.phase !== phase.value) phase.value = life.phase
   const v = lifeView(life)
 
-  if (!reducedMotion) {
-    bodyUniforms.uTime.value = elapsed
-    shellUniforms.uTime.value = elapsed
-  }
-  bodyUniforms.uColor.value.setRGB(...v.body.color)
-  bodyUniforms.uGlow.value = v.body.glow
-  bodyUniforms.uCellScale.value = v.body.cellScale
-  // Fade a shell the camera has ended up inside, so it doesn't fog the whole view.
-  const isNebula = v.ending === 'planetary-nebula'
-  const inside = Math.min(1, Math.max(0, (camera.activeCamera.value.position.length() / Math.max(v.shell.size, 1e-3) - 0.7) / 0.5))
-  shellUniforms.uOpacity.value = v.shell.opacity * inside * (isNebula ? 0.15 : 0.45)
-  shellUniforms.uHeat.value = v.shell.heat
-  shellUniforms.uShape.value = isNebula ? nebula.value.pinch : 0
-  shellUniforms.uStretch.value = isNebula ? nebula.value.stretch : 1
-  shellUniforms.uBarrel.value = isNebula ? nebula.value.barrel : 0
-  // Supernova remnants are lopsided: a weak extra lobe pair breaks the symmetry.
-  shellUniforms.uLobeAmp.value = isNebula ? nebula.value.lobeAmp : 0.22
-  shellUniforms.uBend.value = isNebula ? nebula.value.bend : 0
-  for (const l of ARC_LAYERS) l.uniforms.uOpacity.value = isNebula ? v.shell.opacity * nebula.value.arcs * 0.5 * inside : 0
-  const ring = nebula.value.barrel
-  shellUniforms.uRough.value = isNebula ? 0.1 * (1 - 0.5 * ring) : 0.16
-  shellUniforms.uWisp.value = isNebula ? 0 : 0.5
-  // Ring nebulae look hollow: the inner bubble is smaller and fainter so the hole shows.
-  innerShellUniforms.uOpacity.value = isNebula ? v.shell.opacity * 2.5 * (1 - 0.65 * ring) : 0
-  // Gas clouds: planetary nebula, or the ragged filaments of a supernova remnant.
-  const isSupernova = v.ending === 'supernova'
-  for (const l of CLOUD_LAYERS) {
-    l.uniforms.uOpacity.value = isNebula || isSupernova ? v.shell.opacity * l.weight * (isNebula ? 1.5 : 1.2) * inside : 0
-    l.uniforms.uColor.value.copy(isSupernova ? l.supernova : l.base).lerp(WHITE, v.shell.heat)
-  }
-  beamUniforms.uOpacity.value = v.beams
-  skyUniforms.uRs.value = v.rs
-
-  bodyRef.value?.scale.setScalar(v.body.size)
-  haloRef.value?.scale.setScalar(v.body.size * 1.8)
-  if (shellRef.value) {
-    shellRef.value.visible = v.shell.opacity > 0.001
-    shellRef.value.scale.setScalar(Math.max(v.shell.size, 1e-3))
-  }
-  if (arcGroupRef.value) {
-    arcGroupRef.value.visible = isNebula && nebula.value.arcs > 0 && v.shell.opacity > 0.001
-    arcGroupRef.value.scale.setScalar(Math.max(v.shell.size, 1e-3))
-  }
-  if (cloudGroupRef.value) {
-    cloudGroupRef.value.visible = (isNebula || v.ending === 'supernova') && v.shell.opacity > 0.001
-    cloudGroupRef.value.scale.setScalar(Math.max(v.shell.size, 1e-3))
-  }
-  if (innerShellRef.value) {
-    innerShellRef.value.visible = innerShellUniforms.uOpacity.value > 0.001
-    innerShellRef.value.scale.setScalar(Math.max(v.shell.size * INNER_SHELL_SCALE * (1 - 0.25 * nebula.value.barrel), 1e-3))
-  }
-  if (beamsRef.value) beamsRef.value.visible = v.beams > 0.001
-  if (spinRef.value) spinRef.value.rotation.y = v.spinAngle
+  starBodyRef.value?.update(v, elapsed, camera.activeCamera.value.position.length())
+  updateHole(skyUniforms, v.rs, camera.activeCamera.value.position)
 
   // Follow the star's size change while keeping whatever zoom the user chose.
   const target = cameraDistance(v.frame)
@@ -380,7 +160,7 @@ const phaseNote = computed(() => {
   if (remnant === 'neutron-star')
     return `ภาพหมุนช้ากว่าจริงราว ${CRAB_REV_PER_S / PULSAR_DISPLAY_REV_PER_S} เท่า (พัลซาร์ปูหมุน ~${CRAB_REV_PER_S} รอบ/วินาที) แกนแม่เหล็กเอียงจากแกนหมุน ~${PULSAR_DISPLAY_TILT_DEG}° ลำรังสีจึงกวาดเป็นกรวยเหมือนไฟประภาคาร ลำรังสีจริงเป็นคลื่นวิทยุและรังสีเอกซ์ที่ตามองไม่เห็น สีฟ้าของลำรังสีและเส้นสนามแม่เหล็กวาดเพื่อให้เห็นทิศทาง`
   if (remnant === 'black-hole')
-    return `ภาพสมมติหลุมดำมวล ~${BH_VISUAL_MASS} M☉ (มวลซากจริงไม่แน่นอน) เลนส์ความโน้มถ่วงคำนวณแบบประมาณ หลุมดำเดี่ยวไม่มีจานแก๊สให้เห็น`
+    return `ภาพสมมติหลุมดำมวล ~${BH_VISUAL_MASS} M☉ (มวลซากจริงไม่แน่นอน) หมุนที่ a = 0.7 เงามืดจึงแบนลงด้านที่หมุนเข้าหาเรา (Bardeen 1973) การดัดแสงคำนวณแบบประมาณ หลุมดำเดี่ยวไม่มีจานแก๊สให้เห็น จึงมองไม่เห็นว่ามันหมุน เห็นได้แค่รูปเงาที่เบี้ยว`
   return ''
 })
 
@@ -490,109 +270,7 @@ const label = computed(() => `${phaseNames.value[phase.value]}: ${description.va
             :depth-write="false"
           />
         </TresMesh>
-        <TresGroup ref="spinRef">
-          <TresMesh ref="bodyRef">
-            <TresSphereGeometry :args="[1, 96, 96]" />
-            <TresShaderMaterial :vertex-shader="starVertex" :fragment-shader="starFragment" :uniforms="bodyUniforms" />
-          </TresMesh>
-          <TresGroup ref="beamsRef" :rotation="[0, 0, (PULSAR_DISPLAY_TILT_DEG * Math.PI) / 180]" :visible="false">
-            <template v-for="layer in BEAM_LAYERS" :key="layer.key">
-              <TresMesh
-                v-for="dir in BEAM_DIRS"
-                :key="dir"
-                :scale="BEAM_LENGTH"
-                :position="[0, (dir * BEAM_LENGTH) / 2, 0]"
-                :rotation="[dir > 0 ? Math.PI : 0, 0, 0]"
-              >
-                <TresConeGeometry :args="[layer.radius, 1, 64, 64, true]" />
-                <TresShaderMaterial
-                  :vertex-shader="beamVertex"
-                  :fragment-shader="beamFragment"
-                  :uniforms="layer.uniforms"
-                  :side="DoubleSide"
-                  :blending="AdditiveBlending"
-                  :depth-write="false"
-                  transparent
-                />
-              </TresMesh>
-            </template>
-            <TresLineSegments :geometry="fieldGeometry">
-              <TresShaderMaterial
-                :vertex-shader="fieldVertex"
-                :fragment-shader="fieldFragment"
-                :uniforms="fieldUniforms"
-                :blending="AdditiveBlending"
-                :depth-write="false"
-                transparent
-              />
-            </TresLineSegments>
-          </TresGroup>
-        </TresGroup>
-        <TresMesh ref="haloRef">
-          <TresSphereGeometry :args="[1, 48, 48]" />
-          <TresShaderMaterial
-            :vertex-shader="starVertex"
-            :fragment-shader="haloFragment"
-            :uniforms="bodyUniforms"
-            :side="BackSide"
-            :blending="AdditiveBlending"
-            :depth-write="false"
-            transparent
-          />
-        </TresMesh>
-        <!-- Nebula axis tilted so the bipolar lobes read clearly from the default view. -->
-        <TresGroup :rotation="nebulaRotation">
-          <TresMesh ref="shellRef" :visible="false">
-            <TresSphereGeometry :args="[1, 96, 96]" />
-            <TresShaderMaterial
-              :vertex-shader="shellVertex"
-              :fragment-shader="shellFragment"
-              :uniforms="shellUniforms"
-              :side="DoubleSide"
-              :blending="AdditiveBlending"
-              :depth-write="false"
-              transparent
-            />
-          </TresMesh>
-          <TresGroup ref="arcGroupRef" :visible="false">
-            <TresMesh v-for="l in ARC_LAYERS" :key="l.r" :scale="l.r">
-              <TresSphereGeometry :args="[1, 64, 64]" />
-              <TresShaderMaterial
-                :vertex-shader="shellVertex"
-                :fragment-shader="shellFragment"
-                :uniforms="l.uniforms"
-                :side="DoubleSide"
-                :blending="AdditiveBlending"
-                :depth-write="false"
-                transparent
-              />
-            </TresMesh>
-          </TresGroup>
-          <TresGroup ref="cloudGroupRef" :visible="false">
-            <TresMesh v-for="l in CLOUD_LAYERS" :key="l.r" :scale="l.r">
-              <TresSphereGeometry :args="[1, 48, 48]" />
-              <TresShaderMaterial
-                :vertex-shader="shellVertex"
-                :fragment-shader="cloudFragment"
-                :uniforms="l.uniforms"
-                :blending="AdditiveBlending"
-                :depth-write="false"
-                transparent
-              />
-            </TresMesh>
-          </TresGroup>
-          <TresMesh ref="innerShellRef" :visible="false">
-            <TresSphereGeometry :args="[1, 64, 64]" />
-            <TresShaderMaterial
-              :vertex-shader="shellVertex"
-              :fragment-shader="cloudFragment"
-              :uniforms="innerShellUniforms"
-              :blending="AdditiveBlending"
-              :depth-write="false"
-              transparent
-            />
-          </TresMesh>
-        </TresGroup>
+        <StarBody ref="starBodyRef" :mass="star.mass" :variant="nebulaVariantIndex" :infrared="infrared" />
         <EffectComposerPmndrs>
           <BloomPmndrs mipmap-blur :intensity="1.0" :luminance-threshold="0.6" :luminance-smoothing="0.3" />
         </EffectComposerPmndrs>
@@ -607,6 +285,16 @@ const label = computed(() => `${phaseNames.value[phase.value]}: ${description.va
     </div>
 
     <p v-if="hasWebGL" class="fps" aria-hidden="true">{{ fps }} fps</p>
+    <!-- Numbers for the current phase: small text in the top-left corner of the picture. -->
+    <div class="hud">
+      <p class="hud-star"><strong>ข้อมูลช่วง{{ phaseNames[phase] }}</strong></p>
+      <dl class="hud-facts">
+        <template v-for="f in facts" :key="f.term">
+          <dt>{{ f.term }}</dt>
+          <dd><span v-if="f.swatch" class="swatch" :style="{ background: f.swatch }" aria-hidden="true" />{{ f.value }}</dd>
+        </template>
+      </dl>
+    </div>
     <div class="panel">
       <div class="block">
         <ol class="phases" aria-label="ช่วงชีวิตของดาว">
@@ -621,7 +309,7 @@ const label = computed(() => `${phaseNames.value[phase.value]}: ${description.va
         <button v-if="!reducedMotion" type="button" class="primary" @click="togglePlay">
           <span aria-hidden="true">{{ playing ? '❚❚' : '▶' }}</span> {{ playing ? 'หยุด' : 'เล่นชีวิตดาว' }}
         </button>
-        <div v-if="!reducedMotion" class="speeds" role="group" aria-label="เร่งเวลา">
+        <div v-if="!reducedMotion" class="speeds" role="group" aria-label="ความเร็วเวลา">
           <button
             v-for="s in SPEEDS"
             :key="s"
@@ -684,16 +372,6 @@ const label = computed(() => `${phaseNames.value[phase.value]}: ${description.va
             </p>
           </div>
         </template>
-      </div>
-
-      <div class="block">
-        <h2 class="facts-title">ข้อมูลช่วง{{ phaseNames[phase] }}</h2>
-        <dl>
-          <template v-for="f in facts" :key="f.term">
-            <dt>{{ f.term }}</dt>
-            <dd><span v-if="f.swatch" class="swatch" :style="{ background: f.swatch }" aria-hidden="true" />{{ f.value }}</dd>
-          </template>
-        </dl>
       </div>
 
       <p class="block footnote">

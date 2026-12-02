@@ -280,12 +280,37 @@ void main() {
 }
 `
 
+// Black-hole optics shared by the sky and the lens pass. uShadow holds the edge of the spinning
+// (Kerr) hole's shadow in units of M at 64 position angles (Bardeen 1973, see models/kerr.js),
+// measured from the side receding from us (α) towards the projected spin axis (β).
+export const KERR_SHADOW = /* glsl */ `
+uniform vec3 uSpinAxis;
+uniform float uShadow[64];
+float captureRadius(vec3 P, vec3 d) {
+  vec3 eB = uSpinAxis - dot(uSpinAxis, d) * d;
+  float lb = length(eB);
+  eB = lb > 1e-4 ? eB / lb : normalize(cross(d, vec3(1.0, 0.0, 0.0)));
+  vec3 eA = normalize(cross(eB, -d)); // spin × (towards us): the receding side
+  float phi = atan(dot(P, eB), dot(P, eA));
+  if (phi < 0.0) phi += 6.28318530718;
+  float f = phi / 6.28318530718 * 64.0;
+  int i = int(floor(f));
+  int j = i + 1 >= 64 ? 0 : i + 1;
+  return mix(uShadow[i], uShadow[j], fract(f)) * 0.5 * uRs; // M = r_s / 2
+}
+// Bending angle: weak field 2 r_s / b, and near capture the strong-field log limit (Bozza 2002)
+// measured from this direction's shadow edge. Returns the direction the light came from.
+vec3 bendRay(vec3 d, vec3 P, float b, float bc) {
+  float alpha = max(2.0 * uRs / b, -log(b / bc - 1.0) - 0.40);
+  return normalize(d * cos(alpha) - (P / b) * sin(alpha));
+}
+`
+
 // Procedural star field on a sky sphere around the camera. With a black hole at the origin
 // (uRs > 0) each view ray is bent before looking up the stars, so lensing has no seams.
-export const skyFragment = /* glsl */ `
-uniform float uRs;
-varying vec3 vWorld;
-
+// The procedural sky (stars and a faint Milky Way) as a function of direction, shared by the sky
+// sphere and the black-hole lens pass (which needs the sky hidden behind a lensed planet).
+export const SKY_COLOR = /* glsl */ `
 float hash(vec3 p) {
   p = fract(p * 0.3183099 + 0.1);
   p *= 17.0;
@@ -320,6 +345,17 @@ vec3 milkyWay(vec3 d) {
   float dust = smoothstep(0.45, 0.7, vnoise(d * 7.0 + 3.0));
   return (vec3(0.45, 0.5, 0.7) * n * 0.15 + vec3(0.8, 0.7, 0.6) * band * 0.06) * band * (1.0 - 0.7 * dust);
 }
+vec3 skyColor(vec3 d) {
+  float band = exp(-pow(dot(d, normalize(vec3(0.3, 1.0, 0.2))) * 3.5, 2.0));
+  return starLayer(d, 70.0, 0.9, 0.09) + starLayer(d, 170.0, 0.88 - 0.2 * band, 0.12) * 0.6 + milkyWay(d);
+}
+`
+
+export const skyFragment = /* glsl */ `
+uniform float uRs;
+varying vec3 vWorld;
+${KERR_SHADOW}
+${SKY_COLOR}
 
 void main() {
   vec3 d = normalize(vWorld - cameraPosition);
@@ -328,15 +364,11 @@ void main() {
   if (uRs > 0.0 && t0 > 0.0) {
     vec3 P = C + d * t0;
     float b = length(P);
-    float bc = 2.598 * uRs; // photon capture radius, 3√3/2 r_s
+    float bc = captureRadius(P, d); // the spinning hole's shadow edge in this direction
     if (b < bc) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
-    // Schwarzschild deflection: weak-field 2r_s/b, strong-field log limit (Bozza 2002) near capture.
-    float alpha = max(2.0 * uRs / b, -log(b / bc - 1.0) - 0.40);
-    d = normalize(d * cos(alpha) - (P / b) * sin(alpha));
+    d = bendRay(d, P, b, bc);
   }
-  float band = exp(-pow(dot(d, normalize(vec3(0.3, 1.0, 0.2))) * 3.5, 2.0));
-  vec3 col = starLayer(d, 70.0, 0.9, 0.09) + starLayer(d, 170.0, 0.88 - 0.2 * band, 0.12) * 0.6 + milkyWay(d);
-  gl_FragColor = vec4(col, 1.0);
+  gl_FragColor = vec4(skyColor(d), 1.0);
 }
 `
 
@@ -385,5 +417,66 @@ void main() {
   float clumps = 0.5 + 0.5 * snoise(d * 6.0 + vec3(uLayer * 3.0 - uTime * 0.04) + uSeed);
   float caps = 1.0 - uBarrel * 0.85 * smoothstep(0.55, 0.8, abs(d.y));
   gl_FragColor = vec4(uColor * uOpacity * soft * caps * rays * (0.3 + clumps), 1.0);
+}
+`
+
+// Thin gas disk around a spinning black hole, in its equatorial plane (at right angles to
+// uSpinAxis), used by the lens pass, which follows each sight line through the disk plane.
+// Shakura & Sunyaev (1973) temperature profile from the inner edge (ISCO); gas on circular
+// orbits at speed √(M/r), so the side coming towards us is Doppler-boosted and bluer, and light
+// climbing out near the hole is redshifted (g = δ·√(1 − 3M/r)). Brightness and colour are put on
+// a compressed scale: a real disk around a stellar black hole is ~10⁷ K and shines in X-rays.
+export const DISK_SHADE = /* glsl */ `
+uniform float uDisk;
+uniform float uDiskIn;
+uniform float uDiskOut;
+uniform float uTime;
+float dh3(vec3 p) {
+  p = fract(p * 0.3183099 + 0.1);
+  p *= 17.0;
+  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float dn3(vec3 p) {
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(dh3(i), dh3(i + vec3(1, 0, 0)), f.x), mix(dh3(i + vec3(0, 1, 0)), dh3(i + vec3(1, 1, 0)), f.x), f.y),
+    mix(mix(dh3(i + vec3(0, 0, 1)), dh3(i + vec3(1, 0, 1)), f.x), mix(dh3(i + vec3(0, 1, 1)), dh3(i + vec3(1, 1, 1)), f.x), f.y),
+    f.z);
+}
+// Where a straight path o + t·dir (0 < t < tMax) crosses the disk plane inside the disk.
+bool diskCross(vec3 o, vec3 dir, float tMax, out vec3 hit, out float t) {
+  float dn = dot(dir, uSpinAxis);
+  if (abs(dn) < 1e-6) return false;
+  t = -dot(o, uSpinAxis) / dn;
+  if (t <= 0.0 || t > tMax) return false;
+  hit = o + dir * t;
+  float r = length(hit) / (0.5 * uRs);
+  return r > uDiskIn && r < uDiskOut;
+}
+// Colour (rgb) and coverage (a) of the disk at point p, for light leaving towards lightDir.
+vec4 diskShade(vec3 p, vec3 lightDir) {
+  float M = 0.5 * uRs;
+  float r = length(p) / M;
+  vec3 eX = normalize(abs(uSpinAxis.z) < 0.9 ? cross(uSpinAxis, vec3(0.0, 0.0, 1.0)) : cross(uSpinAxis, vec3(1.0, 0.0, 0.0)));
+  vec3 eY = cross(uSpinAxis, eX);
+  // Gas turns at the Kepler rate Ω = r^-3/2 (c = M = 1), shown many thousands of times slower:
+  // inner rings lap the outer ones, shearing the clumps into spiral streaks.
+  float ang = atan(dot(p, eY), dot(p, eX)) - pow(r, -1.5) * uTime * 13.0;
+  vec3 q = vec3(cos(ang) * r, sin(ang) * r, r * 0.8);
+  float clumps = 0.55 * dn3(q * 1.1) + 0.3 * dn3(q * 2.7) + 0.15 * dn3(q * 6.1);
+  // temperature profile, 1 at its peak (r = 49/36 r_in)
+  float T = pow(r / uDiskIn, -0.75) * pow(max(1.0 - sqrt(uDiskIn / r), 0.0), 0.25) / 0.488;
+  vec3 tang = normalize(cross(uSpinAxis, p));
+  float beta = min(0.75, inversesqrt(r));
+  float gamma = inversesqrt(1.0 - beta * beta);
+  float delta = 1.0 / (gamma * (1.0 - beta * dot(tang, lightDir)));
+  float g = delta * sqrt(max(0.0, 1.0 - 3.0 / r));
+  float Tg = clamp(T * g, 0.0, 1.8); // observed temperature, relative
+  vec3 col = vec3(1.0, 0.28 + 0.6 * Tg, 0.06 + 0.7 * Tg * Tg);
+  float I = pow(T, 2.5) * pow(g, 3.0) * (0.45 + 1.1 * clumps); // compressed from T⁴ g⁴
+  float edge = smoothstep(uDiskOut, uDiskOut * 0.5, r) * smoothstep(uDiskIn, uDiskIn * 1.08, r);
+  return vec4(col * I * 2.2, edge * uDisk);
 }
 `

@@ -4,7 +4,7 @@
 import { describeStar, blackbodyLinearRgb, emissionLinearRgb, displaySize, clampMass } from './star.js'
 
 export const STEP = 1 / 60
-export const SPEEDS = [1, 5, 20]
+export const SPEEDS = [0.25, 0.5, 1, 5, 20]
 /** @typedef {'main' | 'giant' | 'ending' | 'remnant'} Phase */
 /** @type {Phase[]} */
 export const PHASES = ['main', 'giant', 'ending', 'remnant']
@@ -12,9 +12,9 @@ export const PHASES = ['main', 'giant', 'ending', 'remnant']
 export const DURATION = { main: 4, giant: 6, ending: 6, remnant: Infinity }
 
 // Speed-up only applies before the ending: the supernova brightening and pulsar beams
-// always play at 1× so nothing flashes more than 3 times a second.
-/** @param {Phase} phase */
-const speedApplies = (phase) => phase === 'main' || phase === 'giant'
+// always play at 1× so nothing flashes more than 3 times a second. Slow motion applies throughout.
+/** @param {Phase} phase @param {number} speed */
+const speedApplies = (phase, speed) => speed < 1 || phase === 'main' || phase === 'giant'
 
 /** Display spin of the pulsar, rev/s. The Crab pulsar really spins ~30 rev/s (P = 33.7 ms). */
 export const PULSAR_DISPLAY_REV_PER_S = 0.5
@@ -54,13 +54,13 @@ const step = (s, h) => {
  * Fixed-step advance. Frame rate never changes the result; only `speed` does.
  * @param {ReturnType<typeof createLife>} s
  * @param {number} dt real seconds since last call
- * @param {number} speed 1, 5 or 20
+ * @param {number} speed one of SPEEDS
  */
 export const advance = (s, dt, speed = 1) => {
   s.acc += Math.min(Math.max(dt, 0), 0.25) // a background tab returns with a huge dt; don't jump
   while (s.acc >= STEP) {
     s.acc -= STEP
-    step(s, STEP * (speedApplies(s.phase) ? speed : 1))
+    step(s, STEP * (speedApplies(s.phase, speed) ? speed : 1))
   }
   return s
 }
@@ -181,6 +181,8 @@ export const lifeView = (s) => {
     ending: endingKind(s.mass, s.quiet),
     remnant,
     temperature: T,
+    /** Physical radius, R☉. */
+    radius: R,
     body: {
       size: displaySize(R),
       color: blackbodyLinearRgb(T),

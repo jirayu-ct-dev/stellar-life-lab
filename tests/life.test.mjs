@@ -26,6 +26,12 @@ test('speed shortens main sequence and giant, but not the ending', () => {
   assert.equal(s.phase, 'ending', 'ending must still be running after 3 s at 20×')
 })
 
+test('slow motion slows every phase, the ending too', () => {
+  const s = skipPhase(skipPhase(createLife(12)))
+  for (let i = 0; i < 60 * DURATION.ending * 1.5; i++) advance(s, 1 / 60, 0.5)
+  assert.equal(s.phase, 'ending', 'at 0.5× the ending takes twice as long')
+})
+
 test('each mass reaches its remnant', () => {
   for (const [mass, remnant, ending] of [[1, 'white-dwarf', 'planetary-nebula'], [12, 'neutron-star', 'supernova'], [30, 'black-hole', 'supernova']]) {
     const s = runFor(mass, 20, 1 / 60)
