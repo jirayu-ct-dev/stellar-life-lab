@@ -5,12 +5,12 @@ import SolarScene from './scenes/SolarScene.vue'
 import GalaxyScene from './scenes/GalaxyScene.vue'
 
 const LESSONS = [
-  { id: 'solar', label: 'ระบบสุริยะ', component: SolarScene },
   { id: 'galaxy', label: 'ทางช้างเผือก', component: GalaxyScene },
+  { id: 'solar', label: 'ระบบสุริยะ', component: SolarScene },
   { id: 'life', label: 'ชีวิตของดาว', component: StarScene },
 ] as const
 type LessonId = (typeof LESSONS)[number]['id']
-const current = ref<LessonId>('solar')
+const current = ref<LessonId>('galaxy')
 const panelOpen = ref(true)
 
 // Arrow keys move between tabs (WAI-ARIA tabs pattern).
