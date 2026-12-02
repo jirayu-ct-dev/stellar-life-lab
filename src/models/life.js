@@ -35,9 +35,10 @@ const SN_PEAK_GLOW = 7
 
 /**
  * @param {number} mass M☉
- * @returns {{ mass: number, phase: Phase, t: number, acc: number }}
+ * @param {boolean} [quiet] black-hole path only: collapse without a bright explosion
+ * @returns {{ mass: number, phase: Phase, t: number, acc: number, quiet: boolean }}
  */
-export const createLife = (mass) => ({ mass: clampMass(mass), phase: 'main', t: 0, acc: 0 })
+export const createLife = (mass, quiet = false) => ({ mass: clampMass(mass), phase: 'main', t: 0, acc: 0, quiet })
 
 /** @param {ReturnType<typeof createLife>} s @param {number} h */
 const step = (s, h) => {
@@ -87,8 +88,14 @@ const lerpLog = (a, b, x) => a * (b / a) ** x
 /** @param {number} a @param {number} b @param {number} x */
 const window01 = (a, b, x) => ease((x - a) / (b - a))
 
-/** @param {number} mass */
-export const endingKind = (mass) => (mass < 8 ? 'planetary-nebula' : 'supernova')
+/**
+ * Some stars heavy enough to make a black hole may collapse with no bright supernova at all
+ * ("failed supernova"; candidate N6946-BH1, Gerke et al. 2015). Only offered where the
+ * remnant is a black hole.
+ * @param {number} mass @param {boolean} [quiet]
+ */
+export const endingKind = (mass, quiet = false) =>
+  mass < 8 ? 'planetary-nebula' : quiet && remnantKind(mass) === 'black-hole' ? 'failed-supernova' : 'supernova'
 /** @param {number} mass */
 export const remnantKind = (mass) => (mass < 8 ? 'white-dwarf' : mass < 20 ? 'neutron-star' : 'black-hole')
 
@@ -142,6 +149,14 @@ export const lifeView = (s) => {
       glow = lerp(giantGlow, remnantGlow, ease(u))
       shellSize = giantSize * (1 + 2 * window01(0, 0.8, u) + 0.04 * after)
       shellOpacity = (u < 0.3 ? 0.9 * window01(0, 0.3, u) : lerp(0.9, 0.5, window01(0.3, 1, u))) * Math.exp(-after / 30)
+    } else if (endingKind(s.mass, s.quiet) === 'failed-supernova') {
+      // A brief, modest brightening, then the star simply fades out as the core swallows it.
+      const flare = window01(0.05, 0.3, u) * (1 - window01(0.3, 0.7, u))
+      R = lerpLog(giantR, remnantR, window01(0.2, 0.75, u))
+      T = GIANT_TEMP
+      glow = lerp(giantGlow, 0, window01(0.25, 0.8, u)) + 0.6 * flare
+      bodyVisible = 1 - window01(0.5, 0.85, u)
+      rs = window01(0.4, 0.85, u) * displaySize(rsSun)
     } else {
       const rise = window01(0.05, 0.4, u) // ~2 s gentle brightening, never a jump
       const fall = window01(0.4, 1, u)
@@ -163,7 +178,7 @@ export const lifeView = (s) => {
 
   return {
     phase: s.phase,
-    ending: endingKind(s.mass),
+    ending: endingKind(s.mass, s.quiet),
     remnant,
     temperature: T,
     body: {
@@ -198,6 +213,84 @@ export const nebulaShape = (mass) => {
   /** @type {'round' | 'elliptical' | 'ring' | 'bipolar'} */
   const kind = pinch > 0.5 ? 'bipolar' : barrel > 0.25 ? 'ring' : stretch > 1.2 ? 'elliptical' : 'round'
   return { pinch, barrel, stretch, seed: mass * 7.3, kind }
+}
+
+/** Small deterministic PRNG so a variant number always gives the same nebula. @param {number} a */
+const mulberry32 = (a) => () => {
+  a |= 0
+  a = (a + 0x6d2b79f5) | 0
+  let t = Math.imul(a ^ (a >>> 15), 1 | a)
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+}
+
+/** @typedef {'round' | 'elliptical' | 'ring' | 'bipolar' | 'multipolar' | 'point-symmetric' | 'nested'} NebulaKind */
+/** @type {NebulaKind[]} */
+export const NEBULA_KINDS = ['round', 'elliptical', 'ring', 'bipolar', 'multipolar', 'point-symmetric', 'nested']
+
+/** @param {() => number} rnd */
+const randomAxis = (rnd) => {
+  const z = rnd() * 2 - 1
+  const a = rnd() * Math.PI * 2
+  const r = Math.sqrt(1 - z * z)
+  return /** @type {[number, number, number]} */ ([r * Math.cos(a), z, r * Math.sin(a)])
+}
+
+/**
+ * A nebula for this mass. Variant 0 follows the mass trend (nebulaShape); other variants are
+ * the many shapes real nebulae take for the same mass, because companions, jets, magnetic
+ * fields and our viewing angle matter too. Excitation (how much [O III]/He II glow vs Hα)
+ * rises with mass because heavier stars leave hotter cores.
+ * @param {number} mass M☉
+ * @param {number} variant 0 = typical for this mass, 1+ = alternatives
+ */
+export const nebulaVariant = (mass, variant) => {
+  const excite = Math.min(1, Math.max(0, 0.25 + 0.15 * mass))
+  const base = {
+    ...nebulaShape(mass),
+    /** @type {NebulaKind} */ kind: nebulaShape(mass).kind,
+    lobeA: /** @type {[number, number, number]} */ ([1, 0, 0]),
+    lobeB: /** @type {[number, number, number]} */ ([0, 0, 1]),
+    lobeAmp: 0,
+    bend: 0, // S-shaped (point-symmetric) bending of the lobes
+    arcs: 0, // strength of concentric outer arcs
+    tilt: /** @type {[number, number]} */ ([0.35, 0.6]),
+    excite,
+  }
+  if (variant === 0) return { ...base, tilt: /** @type {[number, number]} */ ([lerp(0.35, 1.45, base.barrel), lerp(0.6, 0.15, base.barrel)]) }
+  const rnd = mulberry32(variant * 7919)
+  // Step through every kind in turn (starting after the typical one) so each press looks new;
+  // the details inside each kind are random.
+  const kind = NEBULA_KINDS[(NEBULA_KINDS.indexOf(base.kind) + variant) % NEBULA_KINDS.length]
+  const v = {
+    ...base,
+    kind,
+    pinch: 0,
+    barrel: 0,
+    stretch: 1,
+    seed: rnd() * 100,
+    tilt: /** @type {[number, number]} */ ([0.2 + rnd() * 1.0, rnd() * 1.6 - 0.8]),
+    excite: Math.min(1, Math.max(0, excite + (rnd() - 0.5) * 0.6)),
+  }
+  if (kind === 'round') v.stretch = 1 + rnd() * 0.1
+  else if (kind === 'elliptical') v.stretch = 1.2 + rnd() * 0.35
+  else if (kind === 'ring') {
+    v.barrel = 1
+    v.tilt = [1.3 + rnd() * 0.25, rnd() * 0.4 - 0.2]
+  } else if (kind === 'bipolar') v.pinch = 0.7 + rnd() * 0.3
+  else if (kind === 'multipolar') {
+    v.pinch = 0.5 + rnd() * 0.3
+    v.lobeA = randomAxis(rnd)
+    v.lobeB = randomAxis(rnd)
+    v.lobeAmp = 0.45 + rnd() * 0.35
+  } else if (kind === 'point-symmetric') {
+    v.pinch = 0.8 + rnd() * 0.2
+    v.bend = (0.25 + rnd() * 0.25) * (rnd() < 0.5 ? -1 : 1)
+  } else {
+    v.stretch = 1.05 + rnd() * 0.25
+    v.arcs = 0.6 + rnd() * 0.4
+  }
+  return v
 }
 
 // Planetary nebulae glow in emission lines, layered by ionisation: He II near the hot core,

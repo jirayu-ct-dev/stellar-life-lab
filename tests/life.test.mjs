@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   createLife, advance, skipPhase, lifeView, DURATION, STEP,
-  PULSAR_DISPLAY_REV_PER_S, NEBULA_COLORS, nebulaShape,
+  PULSAR_DISPLAY_REV_PER_S, NEBULA_COLORS, nebulaShape, nebulaVariant, NEBULA_KINDS,
 } from '../src/models/life.js'
 
 const runFor = (mass, seconds, frameDt, speed = 1) => {
@@ -40,8 +40,8 @@ test('each mass reaches its remnant', () => {
 })
 
 test('animation is continuous across every phase boundary (no jumps)', () => {
-  for (const mass of [0.3, 1, 5, 12, 30]) {
-    const s = createLife(mass)
+  for (const [mass, quiet] of [[0.3], [1], [5], [12], [30], [30, true]]) {
+    const s = createLife(mass, quiet)
     let prev = lifeView(s)
     for (let i = 0; i < 60 * 22; i++) {
       advance(s, STEP)
@@ -101,4 +101,39 @@ test('nebula shape: round → elliptical → ring → bipolar with mass, changin
     const b = nebulaShape(m + 0.01)
     assert.ok(Math.abs(b.pinch - a.pinch) < 0.03 && Math.abs(b.barrel - a.barrel) < 0.04 && Math.abs(b.stretch - a.stretch) < 0.03, `shape jump at ${m}`)
   }
+})
+
+test('nebula variants: 0 follows the mass trend, others are repeatable and cover every kind', () => {
+  assert.equal(nebulaVariant(6, 0).kind, nebulaShape(6).kind)
+  assert.deepEqual(nebulaVariant(1, 7), nebulaVariant(1, 7))
+  const seen = new Set(Array.from({ length: 40 }, (_, i) => nebulaVariant(1, i + 1).kind))
+  for (const k of NEBULA_KINDS) assert.ok(seen.has(k), `kind ${k} never appears`)
+  for (let i = 0; i < 40; i++) {
+    const v = nebulaVariant(2, i)
+    assert.ok(v.excite >= 0 && v.excite <= 1 && Math.abs(v.bend) <= 0.5 && v.lobeAmp <= 0.8)
+  }
+})
+
+test('heavier stars give higher-excitation (bluer) nebulae on average', () => {
+  assert.ok(nebulaVariant(4, 0).excite > nebulaVariant(1, 0).excite)
+})
+
+test('quiet collapse: black hole forms with no explosion and no shell', () => {
+  const s = createLife(30, true)
+  let peak = 0
+  let shell = 0
+  for (let i = 0; i < 60 * 22; i++) {
+    const v = lifeView(advance(s, STEP))
+    if (v.phase === 'ending' || v.phase === 'remnant') {
+      peak = Math.max(peak, v.body.glow)
+      shell = Math.max(shell, v.shell.opacity)
+    }
+  }
+  const v = lifeView(s)
+  assert.equal(v.ending, 'failed-supernova')
+  assert.equal(v.remnant, 'black-hole')
+  assert.ok(v.rs > 0)
+  assert.equal(shell, 0)
+  assert.ok(peak < 3, `quiet collapse should not flare like a supernova (peak ${peak})`)
+  assert.equal(lifeView(createLife(12, true)).ending, 'supernova', 'quiet only applies to black holes')
 })

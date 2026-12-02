@@ -130,10 +130,18 @@ uniform float uRough;
 uniform float uSeed;
 uniform float uStretch;
 uniform float uBarrel;
+uniform vec3 uLobeA;
+uniform vec3 uLobeB;
+uniform float uLobeAmp;
+uniform float uBend;
 varying vec3 vPos;
 varying vec3 vNormal;
 varying vec3 vView;
 ${NOISE}
+float lobe(vec3 p, vec3 axis) {
+  float d = dot(p, axis);
+  return pow(max(0.0, d), 5.0) + pow(max(0.0, -d), 5.0); // a lobe pair along ±axis
+}
 vec3 shape(vec3 p) {
   float c = abs(p.y);
   float r = mix(1.0, 0.42 + 0.95 * pow(c, 1.6), uShape);
@@ -141,8 +149,12 @@ vec3 shape(vec3 p) {
   float sn = sqrt(max(0.0, 1.0 - c * c));
   float barrel = 1.0 / pow(pow(sn / 0.8, 4.0) + pow(c / 0.95, 4.0), 0.25);
   r = mix(r, barrel, uBarrel);
+  // Multipolar: extra lobe pairs pointing in other directions.
+  r += uLobeAmp * (lobe(p, uLobeA) + lobe(p, uLobeB));
   vec3 q = p * r * (1.0 + uRough * snoise(p * 2.5 + uSeed));
   q.y *= uStretch; // elliptical elongation along the axis
+  // Point-symmetric: the lobes curve opposite ways above and below, an S shape.
+  q.x += uBend * q.y * abs(q.y);
   return q;
 }
 void main() {
